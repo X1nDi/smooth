@@ -5,11 +5,21 @@ those who use Smooth: what they will notice, in plain words.
 
 ## 0.4.2
 
-### Что нового
+### New search commands
 
-- Добавлен русский интерфейс. Smooth выбирает язык автоматически. Чтобы переключиться вручную, откройте «Настройки» → «Общие» → «Язык» → «Русский».
-- Поиск понимает «таймер 10 минут», а в календаре можно ввести «Встреча в пятницу в 15:30».
-- Кнопка «Ночной свет» в быстрых настройках включает и выключает режим одним нажатием. Когда режим включён, кнопка подсвечивается. Настройки расписания и интенсивности по-прежнему доступны через поиск.
+- Type `ip` to see your public IP address. Press Enter to copy it. Smooth uses ipify for this lookup.
+- Type `100 usd` to convert US dollars to Russian rubles, or `100 usd eur` to choose another currency. Smooth shows the date of the Bank of Russia rates. Press Enter to copy the converted amount. The calculation stays on your PC.
+- Type `vol 50` to set the output volume to 50%. Use `br 70` or `brightness 70` for the screen where you opened Start. Brightness control requires a supported display.
+- Type just `vol` or `br` to see the current level. To change it, enter a whole number from 0 to 100 and press Enter or click Apply.
+
+### Also in 0.4.2
+
+- **Russian interface.** Smooth detects your Windows language automatically. To switch manually, go to Settings → General → Language and select Русский.
+- **Russian timer and calendar commands.** Type `таймер 10 минут` in search to start a 10-minute timer, or enter `Встреча в пятницу в 15:30` in the calendar to schedule a meeting for Friday at 3:30 PM.
+- **One-click Night light.** Click the Night light tile in Quick settings to turn it on or off. The tile lights up when Night light is on. To adjust the schedule or strength, search for Night light in Start.
+- **Night light fix.** Smooth now groups rapid clicks and checks the state again after Windows has had time to apply the change.
+
+If you already installed 0.4.2, download the updated smooth.exe again to get the new search commands.
 
 ## 0.4.1
 

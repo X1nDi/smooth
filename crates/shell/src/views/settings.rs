@@ -275,6 +275,7 @@ fn rows(l: &mut List, p: Page) {
             l.toggle(tr("Show all apps"), tr("Without them only the pinned ones; search still finds everything"), cfg.search.all_apps, |c| c.search.all_apps ^= true);
             l.section(tr("Good to know"));
             l.note(tr("Type a sum to calculate it, “timer 10” to start a timer, “yt”, “gh”, “wiki” or “maps” and a few words to search there."));
+            l.note(tr("Use “ip” for your public IP, “100 usd” for rubles or “100 usd eur” for euros. Set volume with “vol 50” and screen brightness with “br 70” or “brightness 70”."));
         }
         Page::Alerts => {
             l.section(tr("Notifications"));
@@ -422,6 +423,7 @@ fn rows(l: &mut List, p: Page) {
             l.toggle(tr("Remember what I copy"), tr("Passwords from password managers are always skipped"), cfg.feeds.clipboard, |c| c.feeds.clipboard ^= true);
             l.section(tr("What goes online"));
             l.note(tr("GitHub is asked for new versions, unless you switch that off. The rest only if you switch it on: weather (Open-Meteo), calendars at the addresses you add, public contributions from GitHub. Web searches open in your browser."));
+            l.note(tr("Typing “ip” in search contacts ipify. Currency conversions fetch daily rates from the Bank of Russia. The amount and currency pair stay on this PC."));
             l.button(tr("Your data"), "", tr("Open folder"), Act::Url(smooth_platform::util::data_dir().to_string_lossy().into_owned()));
         }
         Page::About => {

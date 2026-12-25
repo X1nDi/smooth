@@ -709,8 +709,17 @@ impl App {
     pub fn edited(&mut self, f: Field) {
         match f {
             Field::Search => {
+                self.st.public_ip.expire();
+                self.st.rates.expire();
                 (self.st.results, self.st.selected) = (crate::search::results(&self.st, self.st.draft(f)), 0);
                 self.later(Tick::Files, 120);
+                self.cancel(Tick::Lookup);
+                let q = self.st.draft(f).trim();
+                if q.eq_ignore_ascii_case("ip") || smooth_core::currency::parse(q).is_some() {
+                    self.after(Tick::Lookup, 350);
+                } else if matches!(smooth_core::search::level(q), Some((smooth_core::search::Level::Brightness, None))) {
+                    let _ = self.to.light.send(smooth_platform::power::Cmd::Refresh);
+                }
                 self.dirty |= topic::SEARCH;
             }
             Field::Town => self.later(Tick::Towns, 350),

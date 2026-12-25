@@ -64,6 +64,7 @@ pub enum Tick {
     Switcher,
     Apps,
     Files,
+    Lookup,
     Towns,
     NightLight,
     NightLightRead,
@@ -327,6 +328,7 @@ impl App {
         a.refresh_apps();
         a.wallpaper();
         a.power();
+        let _ = a.to.light.send(power::Cmd::Refresh);
         let now = Instant::now();
         for t in [Tick::Minute, Tick::Weather, Tick::Calendars, Tick::Github, Tick::Limits, Tick::Agents, Tick::Look] {
             a.at(t, now);
@@ -592,6 +594,7 @@ impl App {
                     self.after(Tick::Apps, ms);
                 }
             }
+            Tick::Lookup => self.lookup(),
             Tick::Files => {
                 let q = self.st.draft(Field::Search).trim().to_string();
                 if self.st.cfg.search.files && q.chars().count() >= 2 {
@@ -896,6 +899,10 @@ impl App {
                 if !mine && st.sound != s {
                     st.sound = s;
                     self.dirty |= topic::SOUND;
+                    if matches!(smooth_core::search::level(st.draft(Field::Search)), Some((smooth_core::search::Level::Volume, _))) {
+                        self.refresh_search();
+                        self.dirty |= topic::SEARCH;
+                    }
                 }
             }
             Msg::Net(n) => {
@@ -908,6 +915,10 @@ impl App {
                 if !matches!(&self.grab, crate::input::Grab::Slide(Slide::Brightness(_), ..)) {
                     st.screens = v;
                     self.dirty |= topic::SOUND;
+                    if matches!(smooth_core::search::level(st.draft(Field::Search)), Some((smooth_core::search::Level::Brightness, _))) {
+                        self.refresh_search();
+                        self.dirty |= topic::SEARCH;
+                    }
                 }
             }
             Msg::InUse(v) => {
@@ -1006,6 +1017,20 @@ impl App {
             Msg::Recent(v) => {
                 st.recent = v;
                 self.dirty |= topic::SEARCH;
+            }
+            Msg::PublicIp(ip) => {
+                st.public_ip = crate::search::Lookup::finish(ip, Duration::from_secs(15));
+                if st.draft(Field::Search).trim().eq_ignore_ascii_case("ip") {
+                    self.refresh_search();
+                    self.dirty |= topic::SEARCH;
+                }
+            }
+            Msg::Rates(rates) => {
+                st.rates = crate::search::Lookup::finish(rates, Duration::from_secs(3600));
+                if smooth_core::currency::parse(st.draft(Field::Search)).is_some() {
+                    self.refresh_search();
+                    self.dirty |= topic::SEARCH;
+                }
             }
             Msg::Files(q, v) => {
                 if st.draft(Field::Search).trim() == q {
@@ -1252,6 +1277,26 @@ impl App {
         self.apps_again = vec![10_000, 4000];
         self.later(Tick::Apps, ms);
     }
+    pub fn lookup(&mut self) {
+        self.cancel(Tick::Lookup);
+        if self.panel() != Some(&What::Start) {
+            return;
+        }
+        let q = self.st.draft(Field::Search).trim();
+        if q.eq_ignore_ascii_case("ip") {
+            if !self.st.public_ip.start() {
+                return;
+            }
+            jobs::public_ip(&self.link);
+        } else if smooth_core::currency::parse(q).is_some() && self.st.rates.start() {
+            jobs::rates(&self.link);
+        } else {
+            return;
+        }
+        self.refresh_search();
+        self.dirty |= topic::SEARCH;
+    }
+
     fn refresh_search(&mut self) {
         if self.panel() != Some(&What::Start) {
             return;
