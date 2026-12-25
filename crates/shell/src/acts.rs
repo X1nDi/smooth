@@ -257,6 +257,13 @@ impl App {
                 }
             }
 
+            Act::NightLight => {
+                self.st.night_light = smooth_platform::night_light::toggle();
+                if self.st.night_light.is_none() {
+                    self.say(tr("Night light"), tr("Not available"));
+                }
+                self.dirty |= topic::VIEW;
+            }
             Act::Wifi(on) => {
                 self.st.net.wifi = Some(on);
                 let _ = self.to.net.send(net::Cmd::WifiPower(on));
