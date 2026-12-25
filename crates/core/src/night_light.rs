@@ -29,6 +29,32 @@ pub struct State {
     modified: u64,
 }
 
+/// Keep clicks during a transition relative to the requested state, even
+/// when Windows still reports the old value.
+#[derive(Default)]
+pub struct Switch {
+    target: Option<bool>,
+    sent: Option<bool>,
+}
+
+impl Switch {
+    pub fn click(&mut self, current: Option<bool>) -> Option<bool> {
+        let next = !self.target.or(self.sent).or(current)?;
+        self.target = Some(next);
+        Some(next)
+    }
+
+    /// Called after the previous write has had time to settle.
+    pub fn next_write(&mut self, current: bool) -> Option<bool> {
+        self.sent = self.target.take().filter(|&target| target != current);
+        self.sent
+    }
+
+    pub fn busy(&self) -> bool {
+        self.sent.is_some()
+    }
+}
+
 pub fn parse(data: &[u8]) -> Option<State> {
     let (stamp, rest) = data.strip_prefix(HEADER)?.split_at_checked(5)?;
     let modified = number(stamp)?;
@@ -75,6 +101,33 @@ mod tests {
     use super::*;
 
     const ACTIVE: &[u8] = &[67, 66, 1, 0, 10, 2, 1, 0, 42, 6, 163, 131, 187, 217, 6, 42, 43, 14, 21, 67, 66, 1, 0, 16, 0, 208, 10, 2, 198, 20, 167, 153, 169, 215, 204, 148, 229, 238, 1, 0, 0, 0, 0];
+
+    #[test]
+    fn clicks_while_windows_is_busy() {
+        for initial in [true, false] {
+            for clicks in 1..=12 {
+                let mut switch = Switch::default();
+                for i in 0..clicks {
+                    switch.click(if i == 0 { Some(initial) } else { None });
+                }
+                assert_eq!(switch.next_write(initial), (clicks % 2 == 1).then_some(!initial));
+                assert_eq!(switch.next_write(!initial), None);
+                assert_eq!(switch.click(None), None);
+            }
+        }
+    }
+
+    #[test]
+    fn pending_clicks_ignore_stale_reads_and_do_not_retry_forever() {
+        let mut switch = Switch::default();
+        switch.click(Some(false));
+        assert_eq!(switch.next_write(false), Some(true));
+        assert!(switch.busy());
+        assert_eq!(switch.click(Some(false)), Some(false));
+        assert_eq!(switch.next_write(true), Some(false));
+        assert_eq!(switch.next_write(true), None);
+        assert!(!switch.busy());
+    }
 
     #[test]
     fn rapid_toggles() {

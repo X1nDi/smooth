@@ -21,9 +21,24 @@ pub fn active() -> Option<bool> {
 
 pub fn toggle() -> Option<bool> {
     let state = read()?;
+    let target = !state.active;
+    write(state)?;
+    active().filter(|on| *on == target)
+}
+
+/// Request an explicit state without treating the registry write as confirmation.
+pub fn set_active(target: bool) -> Option<()> {
+    let state = read()?;
+    if state.active != target {
+        write(state)?;
+    }
+    Some(())
+}
+
+fn write(state: State) -> Option<()> {
     let data = state.toggled(SystemTime::now().duration_since(UNIX_EPOCH).ok()?);
     unsafe {
         RegSetKeyValueW(HKEY_CURRENT_USER, &HSTRING::from(KEY), &HSTRING::from("Data"), REG_BINARY.0, Some(data.as_ptr().cast()), data.len() as u32).ok().ok()?;
     }
-    active().filter(|on| *on != state.active)
+    Some(())
 }
