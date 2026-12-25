@@ -7,6 +7,8 @@ pub struct Gpu {
     query: PDH_HQUERY,
     counter: PDH_HCOUNTER,
     memory: PDH_HCOUNTER,
+    adapter: Option<Adapter>,
+    misses: u8,
 }
 
 impl Drop for Gpu {
@@ -21,8 +23,22 @@ impl Drop for Gpu {
 
 impl Gpu {
     pub fn sample(&mut self, details: bool) -> (Vec<(String, f32)>, Details) {
-        let samples = self.read().unwrap_or_default();
-        let info = if details { details_for(&samples, self.memory) } else { Details::default() };
+        let mut samples = self.read().unwrap_or_default();
+        if self.adapter.is_none() && !samples.is_empty() {
+            self.adapter = choose(adapters(), &samples);
+        }
+        let Some(adapter) = self.adapter.as_ref() else { return Default::default() };
+        samples.retain(|(name, _)| adapter.matches(name));
+        if samples.is_empty() {
+            self.misses += 1;
+            if self.misses >= 3 {
+                self.adapter = None;
+                self.misses = 0;
+            }
+            return Default::default();
+        }
+        self.misses = 0;
+        let info = if details { details_for(&samples, self.memory, adapter) } else { Details::default() };
         (engines(samples.into_iter()), info)
     }
 
@@ -116,10 +132,17 @@ fn separate_adapters_and_parallel_engines() {
 fn live_gpu() {
     let mut g = Gpu::default();
     g.sample(true);
-    std::thread::sleep(std::time::Duration::from_secs(1));
-    let values = g.sample(true);
-    println!("{:?} {:?} {:?} {:?}", values.0, values.1.used, values.1.temperature, values.1.apps.len());
-    assert!(!values.0.is_empty());
+    let mut names = std::collections::BTreeSet::new();
+    for _ in 0..15 {
+        std::thread::sleep(std::time::Duration::from_secs(1));
+        let (loads, info) = g.sample(true);
+        println!("{} {:?} {:?} {:?}", info.name, loads.first(), info.used, info.temperature);
+        assert!(!loads.is_empty());
+        assert!(!info.name.is_empty());
+        names.insert(info.name);
+    }
+    assert_eq!(names.len(), 1);
+    assert!(!names.first().unwrap().contains("Basic Render"));
 }
 
 #[derive(Default, Clone, Debug, PartialEq)]
@@ -131,24 +154,76 @@ pub struct Details {
     pub apps: Vec<(String, f32)>,
 }
 
-fn details_for(samples: &[(String, f64)], memory: PDH_HCOUNTER) -> Details {
-    let mut info = Details::default();
-    let mut totals = HashMap::new();
-    for (name, v) in samples {
-        if let Some((_, key)) = name.split_once("_luid_") {
-            *totals.entry(key).or_insert(0.0) += v;
+use windows::Win32::Graphics::Dxgi::*;
+
+#[derive(Default)]
+struct Adapter {
+    id: String,
+    index: u32,
+    name: String,
+    total: u64,
+    software: bool,
+    luid: windows::Win32::Foundation::LUID,
+}
+impl Adapter {
+    fn matches(&self, name: &str) -> bool {
+        name.split_once("_luid_").and_then(|(_, key)| key.split_once("_eng_")).is_some_and(|(id, _)| id.eq_ignore_ascii_case(&self.id))
+    }
+}
+
+fn adapters() -> Vec<Adapter> {
+    let mut list = Vec::new();
+    unsafe {
+        let Ok(factory) = CreateDXGIFactory1::<IDXGIFactory1>() else { return list };
+        while let Ok(a) = factory.EnumAdapters1(list.len() as u32) {
+            let Ok(d) = a.GetDesc1() else { break };
+            let luid = d.AdapterLuid;
+            list.push(Adapter {
+                index: 0,
+                id: format!("0x{:08X}_0x{:08X}", luid.HighPart as u32, luid.LowPart),
+                name: String::from_utf16_lossy(&d.Description).trim_end_matches(char::from(0)).into(),
+                total: d.DedicatedVideoMemory as u64,
+                software: d.Flags & DXGI_ADAPTER_FLAG_SOFTWARE.0 as u32 != 0 || (d.VendorId == 0x1414 && d.DeviceId == 0x8c),
+                luid,
+            });
         }
     }
-    let Some((key, _)) = totals.into_iter().max_by(|a, b| f64::total_cmp(&a.1, &b.1).then(a.0.cmp(b.0))) else { return info };
-    let Some((adapter, _)) = key.split_once("_eng_") else { return info };
-    let prefix = format!("_luid_{adapter}_eng_");
+    list
+}
+
+// Device selection must not depend on instantaneous load, even at idle.
+fn choose(devices: Vec<Adapter>, samples: &[(String, f64)]) -> Option<Adapter> {
+    devices
+        .into_iter()
+        .filter(|d| !d.software)
+        .filter_map(|mut d| {
+            d.index = samples
+                .iter()
+                .filter_map(|(name, _)| {
+                    let (id, rest) = name.split_once("_luid_")?.1.split_once("_phys_")?;
+                    if !id.eq_ignore_ascii_case(&d.id) {
+                        return None;
+                    }
+                    rest.split_once("_eng_")?.0.parse::<u32>().ok()
+                })
+                .min()?;
+            d.id.push_str(&format!("_phys_{}", d.index));
+            Some(d)
+        })
+        .max_by_key(|d| d.total)
+}
+
+fn details_for(samples: &[(String, f64)], memory: PDH_HCOUNTER, device: &Adapter) -> Details {
+    let mut info = Details { name: device.name.clone(), total: device.total, ..Default::default() };
+    let adapter = &device.id;
+
     let mut apps = HashMap::new();
     let mut paths = HashMap::new();
     for (name, v) in samples {
         if *v <= 0.0 {
             continue;
         }
-        let Some((pid, engine)) = name.split_once(&prefix) else { continue };
+        let Some((pid, engine)) = name.split_once("_luid_") else { continue };
         let Some(pid) = pid.strip_prefix("pid_").and_then(|s| s.parse::<u32>().ok()) else { continue };
         let Some(path) = paths.entry(pid).or_insert_with(|| crate::util::process_path(pid)) else { continue };
         let loads = apps.entry(path.clone()).or_insert_with(HashMap::new);
@@ -158,31 +233,13 @@ fn details_for(samples: &[(String, f64)], memory: PDH_HCOUNTER) -> Details {
     info.apps.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
     info.apps.truncate(6);
     let id = format!("luid_{adapter}");
-    info.used = values(memory).and_then(|rows| rows.into_iter().find(|x| x.0 == id).map(|x| x.1 as u64));
-    let Some((parts, index)) = adapter.split_once("_phys_") else { return info };
-    let Some((hi, lo)) = parts.split_once('_') else { return info };
-    let hex = |x: &str| u32::from_str_radix(x.trim_start_matches("0x"), 16);
-    let (Ok(high), Ok(low), Ok(index)) = (hex(hi), hex(lo), index.parse()) else { return info };
-    let luid = windows::Win32::Foundation::LUID { HighPart: high as i32, LowPart: low };
+    info.used = values(memory).and_then(|rows| rows.into_iter().find(|x| x.0.eq_ignore_ascii_case(&id)).map(|x| x.1 as u64));
+    let luid = device.luid;
     use windows::Wdk::Graphics::Direct3D::*;
-    use windows::Win32::Graphics::Dxgi::*;
     unsafe {
-        if let Ok(factory) = CreateDXGIFactory1::<IDXGIFactory1>() {
-            let mut i = 0;
-            while let Ok(a) = factory.EnumAdapters1(i) {
-                i += 1;
-                if let Ok(d) = a.GetDesc1() {
-                    if d.AdapterLuid == luid {
-                        info.total = d.DedicatedVideoMemory as u64;
-                        info.name = String::from_utf16_lossy(&d.Description).trim_end_matches(char::from(0)).into();
-                        break;
-                    }
-                }
-            }
-        }
         let mut open = D3DKMT_OPENADAPTERFROMLUID { AdapterLuid: luid, ..Default::default() };
         if D3DKMTOpenAdapterFromLuid(&mut open).is_ok() {
-            let mut data = D3DKMT_ADAPTER_PERFDATA { PhysicalAdapterIndex: index, ..Default::default() };
+            let mut data = D3DKMT_ADAPTER_PERFDATA { PhysicalAdapterIndex: device.index, ..Default::default() };
             let mut request =
                 D3DKMT_QUERYADAPTERINFO { hAdapter: open.hAdapter, Type: KMTQAITYPE_ADAPTERPERFDATA, pPrivateDriverData: (&raw mut data).cast(), PrivateDriverDataSize: size_of_val(&data) as u32 };
             let result = D3DKMTQueryAdapterInfo(&mut request);
@@ -193,4 +250,23 @@ fn details_for(samples: &[(String, f64)], memory: PDH_HCOUNTER) -> Details {
         }
     }
     info
+}
+#[test]
+fn software_renderer_never_displaces_hardware() {
+    for load in [0., 1., 100.] {
+        let devices = vec![
+            Adapter { id: "basic".into(), total: u64::MAX, software: true, ..Default::default() },
+            Adapter { id: "integrated".into(), total: 1, ..Default::default() },
+            Adapter { id: "discrete".into(), total: 8, ..Default::default() },
+        ];
+        let rows = vec![
+            ("pid_1_luid_basic_phys_0_eng_0_engtype_3D".into(), 100.),
+            ("pid_2_luid_integrated_phys_0_eng_0_engtype_3D".into(), 80.),
+            ("pid_3_luid_discrete_phys_1_eng_0_engtype_3D".into(), load),
+        ];
+        let chosen = choose(devices, &rows).unwrap();
+        assert_eq!(chosen.id, "discrete_phys_1");
+        assert_eq!(chosen.index, 1);
+        assert_eq!(engines(rows.into_iter().filter(|(n, _)| chosen.matches(n)))[0].1, load as f32 / 100.);
+    }
 }
