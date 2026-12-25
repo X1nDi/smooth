@@ -7,6 +7,8 @@ those who use Smooth: what they will notice, in plain words.
 
 ### Also included in this fork
 
+- Start and Alt+Tab can find apps and windows typed with the wrong Russian or English keyboard layout. Start also checks settings and retries file searches when nothing matches. Your input and Windows keyboard layout stay unchanged.
+
 - Russian translations cover the new bar, tray and audio settings.
 - Click Night light to toggle it directly. Rapid clicks are grouped while Windows applies the change.
 - Search for ip, 100 usd, 100 usd eur, vol 50 or br 70. Currency conversion defaults to Russian rubles.
