@@ -7,6 +7,8 @@ those who use Smooth: what they will notice, in plain words.
 
 ### Also included in this fork
 
+- Choose Compact or Detailed for each enabled Memory, Processor and Graphics processor island under Settings → Bar. Compact keeps the icon and percentage. Detailed adds the memory amount or a live graph. Hovering highlights the whole row.
+
 - Enable Graphics processor under Settings → Bar to see GPU utilization and a live graph. Click it for dedicated video memory, temperature when supported, the busiest engine types and the apps using the most GPU time on the selected hardware adapter. Smooth prefers the GPU with the most dedicated memory and ignores software renderers. The busiest engine determines the overall percentage. A dash means Windows has no reading.
 
 - Start and Alt+Tab can find apps and windows typed with the wrong Russian or English keyboard layout. Start also checks settings and retries file searches when nothing matches. Your input and Windows keyboard layout stay unchanged.
