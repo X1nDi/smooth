@@ -62,9 +62,9 @@ fn main() {
     let _ = unsafe { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
     let lang = match first {
         "--install" | "--uninstall" | "--help" | "-h" | "/?" => smooth_core::config::Config::load(&app::file("config.toml")).general.language,
-        _ => smooth_core::config::Lang::Auto,
+        _ => smooth_core::i18n::AUTO.into(),
     };
-    smooth_core::i18n::set_language(if lang == smooth_core::config::Lang::Auto { util::system_language() } else { lang });
+    smooth_core::i18n::set_language(smooth_core::i18n::resolve(&lang, util::system_look().language));
     match first {
         "" | "--try" => run(first == "--try"),
         "--render" => {
@@ -75,7 +75,6 @@ fn main() {
         }
         "--guard" => guard::detach(arg(1).parse().unwrap_or(0)),
         "--watch" => guard::watch(arg(1).parse().unwrap_or(0)),
-        taskbar::PLACE => taskbar::place(&args[1..]),
         "--handover" => update::hand_over(arg(1).parse().unwrap_or(0), arg(2), &args[3.min(args.len())..]),
         "--restore" => taskbar::restore(),
         "--quit" => {
