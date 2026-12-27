@@ -385,6 +385,7 @@ pub struct State {
     pub screens: Vec<os::power::Screen>,
     pub mode: Option<os::power::Mode>,
     pub night_light: Option<bool>,
+    pub night_fade: Option<(Instant, f32, bool, Duration)>,
     pub plans: Vec<os::power::Plan>,
     pub in_use: os::privacy::InUse,
 
@@ -445,6 +446,19 @@ pub struct State {
 }
 
 impl State {
+    pub fn night_tint(&self, now: Instant) -> f32 {
+        let Some((start, from, to, duration)) = self.night_fade else {
+            return u8::from(self.night_light == Some(true)) as f32;
+        };
+        let elapsed = now.saturating_duration_since(start);
+        let end = u8::from(to) as f32;
+        if elapsed >= duration {
+            return end;
+        }
+        let t = elapsed.as_secs_f32() / duration.as_secs_f32();
+        from + (end - from) * t * t * (3.0 - 2.0 * t)
+    }
+
     pub fn new(cfg: Config, look: os::util::SystemLook) -> State {
         let accent = smooth_core::color::rgb(0x7aa2f7);
         let now = os::util::local_now();
@@ -479,6 +493,7 @@ impl State {
             screens: vec![],
             mode: None,
             night_light: None,
+            night_fade: None,
             plans: vec![],
             in_use: Default::default(),
             stats: Default::default(),

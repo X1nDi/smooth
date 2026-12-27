@@ -125,10 +125,10 @@ fn wide(ui: &mut Ui, r: Rect, glyph: char, title: &str, sub: &str, on: bool, act
 
 fn small(ui: &mut Ui, r: Rect, glyph: char, label: &str, on: Option<bool>, act: Act) {
     let c = ui.c;
-    let lit = on == Some(true);
-    ui.p.fill(r, 15.0, if lit { c.accent } else { c.card });
-    ui.p.icon(glyph, rect(r.x, r.y + 9.0, r.w, 24.0), 17.0, if lit { c.on_accent } else { c.text });
-    ui.center(label, rect(r.x + 3.0, r.bottom() - 25.0, r.w - 6.0, 16.0), 10.8, 400, if lit { c.on_accent } else { c.dim });
+    let tint = if matches!(act, Act::NightLight) { ui.st.night_tint(std::time::Instant::now()) } else { u8::from(on == Some(true)) as f32 };
+    ui.p.fill(r, 15.0, c.card.mix(c.accent, tint));
+    ui.p.icon(glyph, rect(r.x, r.y + 9.0, r.w, 24.0), 17.0, c.text.mix(c.on_accent, tint));
+    ui.center(label, rect(r.x + 3.0, r.bottom() - 25.0, r.w - 6.0, 16.0), 10.8, 400, c.dim.mix(c.on_accent, tint));
     let s = ui.spot(r, label, 15.0, act);
     if let Some(v) = on {
         s.role = Role::Toggle(v);
@@ -476,6 +476,23 @@ fn sessions(ui: &mut Ui, mut a: Rect) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn night_light_reverses_without_jumping_and_respects_reduced_motion() {
+        use std::time::{Duration, Instant};
+        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
+        let mut st = State::new(Default::default(), look);
+        let start = Instant::now();
+        let duration = Duration::from_millis(200);
+        let mid = start + duration / 2;
+        st.night_fade = Some((start, 0.0, true, duration));
+        assert_eq!(st.night_tint(mid), 0.5);
+        st.night_fade = Some((mid, st.night_tint(mid), false, duration));
+        assert_eq!(st.night_tint(mid), 0.5);
+        assert_eq!(st.night_tint(mid + duration), 0.0);
+        st.night_fade = Some((mid, 0.0, true, Duration::ZERO));
+        assert_eq!(st.night_tint(mid), 1.0);
+    }
 
     #[test]
     fn mixer_keeps_volume_and_tray_in_place() {

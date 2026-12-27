@@ -281,10 +281,14 @@ impl App {
             }
 
             Act::NightLight => {
-                if self.night_light.click(smooth_platform::night_light::active()).is_none() {
+                let current = self.night_action.active();
+                if let Some(target) = self.night_light.click(current) {
+                    self.fade_night_light(target);
+                    if !self.night_light.busy() {
+                        self.apply_night_light();
+                    }
+                } else {
                     self.say(tr("Night light"), tr("Not available"));
-                } else if !self.night_light.busy() {
-                    self.later(Tick::NightLight, 150);
                 }
             }
             Act::Wifi(on) => {

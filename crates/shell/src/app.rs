@@ -68,6 +68,7 @@ pub enum Tick {
     Towns,
     NightLight,
     NightLightRead,
+    NightLightFrame,
     Rescan,
     Weather,
     Calendars,
@@ -168,6 +169,7 @@ pub struct App {
     pub dirty: u32,
     timers: Vec<(Tick, Instant)>,
     pub night_light: smooth_core::night_light::Switch,
+    pub night_action: os::night_light::QuickAction,
     pub unsaved: Unsaved,
     lister: wins::Lister,
     walls: HashMap<isize, Rc<Bitmap>>,
@@ -292,6 +294,7 @@ impl App {
             dirty: topic::ALL,
             timers: vec![],
             night_light: Default::default(),
+            night_action: os::night_light::QuickAction::open(),
             unsaved: Unsaved::default(),
             lister: wins::Lister::default(),
             walls: HashMap::new(),
@@ -549,6 +552,38 @@ impl App {
         }
     }
 
+    pub fn fade_night_light(&mut self, target: bool) {
+        let now = Instant::now();
+        let from = self.st.night_tint(now);
+        self.st.night_fade = Some((now, from, target, self.motion.content_in().mul_f32(1.25)));
+        self.dirty |= topic::VIEW;
+        self.after(Tick::NightLightFrame, 16);
+    }
+
+    pub fn apply_night_light(&mut self) {
+        let current = self.night_action.active();
+        self.st.night_light = current;
+        self.dirty |= topic::VIEW;
+        match current.and_then(|on| self.night_light.settle(on).ok()) {
+            Some(Some(target)) if self.night_action.set_active(target).is_some() => {
+                // Read back separately from the write. Coalesce clicks during the transition.
+                self.later(Tick::NightLightRead, 100);
+                self.later(Tick::NightLight, 500);
+            }
+            Some(None) if self.night_light.busy() => self.later(Tick::NightLight, 500),
+            Some(None) => {
+                if !self.waiting(Tick::NightLightFrame) {
+                    self.st.night_fade = None;
+                }
+            }
+            _ => {
+                self.night_light = Default::default();
+                self.fade_night_light(current.unwrap_or(false));
+                self.say(tr("Night light"), tr("Not available"));
+            }
+        }
+    }
+
     fn tick(&mut self, t: Tick) {
         match t {
             Tick::Minute => {
@@ -653,30 +688,30 @@ impl App {
                     jobs::towns(&self.link, &q);
                 }
             }
-            Tick::NightLightRead => {
-                self.st.night_light = os::night_light::active();
+            Tick::NightLightFrame => {
                 self.dirty |= topic::VIEW;
-            }
-            Tick::NightLight => {
-                self.st.night_light = os::night_light::active();
-                self.dirty |= topic::VIEW;
-                let Some(on) = self.st.night_light else {
-                    self.night_light = Default::default();
-                    self.say(tr("Night light"), tr("Not available"));
-                    return;
-                };
-                if let Some(target) = self.night_light.next_write(on) {
-                    if os::night_light::set_active(target).is_some() {
-                        // Refresh the tile after the transition, then read again
-                        // before sending any queued clicks to CloudStore.
-                        self.after(Tick::NightLightRead, 350);
-                        self.after(Tick::NightLight, 2_000);
-                    } else {
-                        self.night_light = Default::default();
-                        self.say(tr("Night light"), tr("Not available"));
+                if let Some((start, _, _, duration)) = self.st.night_fade {
+                    if start.elapsed() < duration {
+                        self.after(Tick::NightLightFrame, 16);
+                    } else if !self.night_light.busy() {
+                        self.st.night_fade = None;
                     }
                 }
             }
+            Tick::NightLightRead => {
+                let current = self.night_action.active();
+                if current != self.st.night_light {
+                    if let Some(on) = current.filter(|_| !self.night_light.busy()) {
+                        self.fade_night_light(on);
+                    }
+                    self.st.night_light = current;
+                    self.dirty |= topic::VIEW;
+                }
+                if self.panel() == Some(&What::Quick(Quick::Main)) {
+                    self.after(Tick::NightLightRead, 900);
+                }
+            }
+            Tick::NightLight => self.apply_night_light(),
             Tick::Rescan => {
                 let cmd = match self.panel() {
                     Some(What::Quick(Quick::Wifi)) => net::Cmd::Scan,
@@ -1794,7 +1829,7 @@ impl App {
             }
             What::Quick(q) => {
                 let _ = self.to.power.send(power::Pick::Refresh);
-                self.st.night_light = os::night_light::active();
+                self.st.night_light = self.night_action.active();
                 let _ = self.to.light.send(power::Cmd::Refresh);
                 match q {
                     Quick::Wifi | Quick::Bluetooth => {
@@ -1802,6 +1837,7 @@ impl App {
                         self.after(Tick::Rescan, 0);
                     }
                     Quick::Main => {
+                        self.after(Tick::NightLightRead, 900);
                         let _ = self.to.net.send(net::Cmd::Refresh);
                     }
                     _ => {}
