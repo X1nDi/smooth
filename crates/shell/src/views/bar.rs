@@ -340,7 +340,19 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
             let gpu = i == Island::Gpu;
             let load = if gpu { st.stats.gpu.first().map(|x| x.1) } else { Some(st.stats.cpu) };
             let v = load.unwrap_or_default();
-            f.icon(if gpu { g::SCREEN } else { g::CPU }, 15.0, c.dim);
+            if gpu {
+                // A dual-fan graphics card, distinct from the Show desktop monitor.
+                f.add(17.0, |ui, r| {
+                    let (x, y) = (r.cx(), r.cy());
+                    ui.p.stroke(rect(x - 7.5, y - 5.0, 15.0, 9.0), 1.8, 1.2, c.dim);
+                    for dx in [-3.5, 3.5] {
+                        ui.p.stroke(rect(x + dx - 2.0, y - 2.5, 4.0, 4.0), 2.0, 1.1, c.dim);
+                    }
+                    ui.p.fill(rect(x - 5.0, y + 5.0, 7.0, 1.5), 0.5, c.dim);
+                });
+            } else {
+                f.icon(g::CPU, 15.0, c.dim);
+            }
             f.gap(7.0);
             f.sized(&load.map_or_else(|| "—".into(), percent), "88%", 13.0, 600, c.text);
             if !st.cfg.bar.compact.contains(&i) {
