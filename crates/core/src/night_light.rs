@@ -35,11 +35,16 @@ pub struct State {
 pub struct Switch {
     target: Option<bool>,
     sent: Option<bool>,
+    retried: bool,
 }
+
+#[derive(Debug, PartialEq)]
+pub struct Reverted;
 
 impl Switch {
     pub fn click(&mut self, current: Option<bool>) -> Option<bool> {
         let next = !self.target.or(self.sent).or(current)?;
+        self.retried = false;
         self.target = Some(next);
         Some(next)
     }
@@ -48,6 +53,29 @@ impl Switch {
     pub fn next_write(&mut self, current: bool) -> Option<bool> {
         self.sent = self.target.take().filter(|&target| target != current);
         self.sent
+    }
+
+    /// Prefer the newest click. If Windows reverted a write, try once more.
+    pub fn settle(&mut self, current: bool) -> Result<Option<bool>, Reverted> {
+        // An opposite click may match a stale read while the first write is still in flight.
+        // Keep the final intent for one more check instead of accepting that read.
+        if self.target == Some(current) && self.sent == Some(!current) {
+            self.sent = self.target.take();
+            return Ok(None);
+        }
+        if self.target.is_none() && self.sent.is_some_and(|sent| sent != current) {
+            if self.retried {
+                *self = Self::default();
+                return Err(Reverted);
+            }
+            self.retried = true;
+            self.target = self.sent;
+        }
+        Ok(self.next_write(current))
+    }
+
+    pub fn pending(&self) -> Option<bool> {
+        self.target.or(self.sent)
     }
 
     pub fn busy(&self) -> bool {
@@ -76,9 +104,14 @@ pub fn parse(data: &[u8]) -> Option<State> {
 
 impl State {
     pub fn toggled(&self, now: Duration) -> Vec<u8> {
+        self.toggled_after(now, 0).0
+    }
+
+    /// Keep a retry newer than our last write even if Windows restored an older record.
+    pub fn toggled_after(&self, now: Duration, last: u64) -> (Vec<u8>, u64) {
         let mut out = HEADER.to_vec();
-        // CloudStore needs a newer timestamp even for rapid clicks.
-        put(&mut out, now.as_secs().max(self.modified + 2));
+        let modified = now.as_secs().max(self.modified.max(last) + 2);
+        put(&mut out, modified);
         out.extend([0x2a, 0x2b, 0x0e, 0]);
         let start = out.len();
         out.extend(BODY);
@@ -92,7 +125,7 @@ impl State {
         out.push(0);
         out[start - 1] = (out.len() - start) as u8;
         out.extend([0; 3]);
-        out
+        (out, modified)
     }
 }
 
@@ -130,6 +163,24 @@ mod tests {
     }
 
     #[test]
+    fn revert_is_retried_once_unless_superseded() {
+        let mut s = Switch::default();
+        s.click(Some(false));
+        assert_eq!(s.settle(false), Ok(Some(true)));
+        assert_eq!(s.settle(false), Ok(Some(true)));
+        assert_eq!(s.settle(false), Err(Reverted));
+        assert_eq!(s.pending(), None);
+        s.click(Some(false));
+        assert_eq!(s.settle(false), Ok(Some(true)));
+        assert_eq!(s.click(Some(false)), Some(false));
+        assert_eq!(s.settle(false), Ok(None));
+        assert_eq!(s.pending(), Some(false));
+        assert_eq!(s.settle(true), Ok(Some(false)));
+        assert_eq!(s.settle(false), Ok(None));
+        assert_eq!(s.pending(), None);
+    }
+
+    #[test]
     fn rapid_toggles() {
         let on = parse(ACTIVE).unwrap();
         assert!(on.active);
@@ -139,6 +190,17 @@ mod tests {
         let back = parse(&off.toggled(now)).unwrap();
         assert!(back.active);
         assert!(back.modified > off.modified && off.modified > on.modified);
+    }
+
+    #[test]
+    fn retry_after_revert_advances_only_the_envelope() {
+        let original = parse(ACTIVE).unwrap();
+        let now = Duration::from_secs(original.modified);
+        let (first, stamp) = original.toggled_after(now, 0);
+        let (retry, next) = original.toggled_after(now, stamp);
+        assert!(next > stamp);
+        assert_eq!(parse(&retry).unwrap().modified, next);
+        assert_eq!(first[15..], retry[15..]);
     }
 
     #[test]
